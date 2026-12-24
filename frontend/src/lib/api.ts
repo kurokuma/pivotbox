@@ -58,6 +58,20 @@ export function parseValue(value: string): Promise<ParseResponse> {
   });
 }
 
+/** Returns the page title as a tag name, read through Jina Reader by the server. */
+export async function fetchPageTitleTag(value: string): Promise<string | null> {
+  const response = await fetch(`${API_BASE_URL}/page-title`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ value }),
+  });
+  const body = (await response.json().catch(() => null)) as { tag?: string | null; detail?: unknown } | null;
+  if (!response.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : "Could not read the page");
+  }
+  return body?.tag ?? null;
+}
+
 export function createIndicator(payload: CreateIndicatorPayload): Promise<Indicator> {
   return request<Indicator>("/indicators", {
     method: "POST",

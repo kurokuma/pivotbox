@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { EmptyState } from "../components/EmptyState";
@@ -6,11 +6,13 @@ import { IndicatorTable } from "../components/IndicatorTable";
 import { RelationMap } from "../components/RelationMap";
 import { SectionCard } from "../components/SectionCard";
 import { TypeLabel } from "../components/TypeLabel";
-import { createIndicator, deleteUnusedTags, fetchIndicators, fetchTags, parseValue } from "../lib/api";
+import { createIndicator, deleteUnusedTags, fetchIndicators, fetchPageTitleTag, fetchTags, parseValue } from "../lib/api";
 import { formatType, parseTagNames } from "../lib/format";
 import type { Indicator, IndicatorSummary, IntakeBatch, ParseResponse, Tag } from "../types";
 
 type IntakeLine = { line: number; value: string };
+
+type PageTitle = { status: "loading" | "done" | "failed"; tag: string; message?: string };
 
 type IntakeResult = IntakeLine &
   (
@@ -18,6 +20,22 @@ type IntakeResult = IntakeLine &
     | { kind: "saved"; indicator: Indicator }
     | { kind: "error"; message: string }
   );
+
+function parseLines(text: string): IntakeLine[] {
+  return text
+    .split(/\r\n?|\n/)
+    .map((line, index): IntakeLine => {
+      const value = line.trim();
+      const markdownUrl = value.match(/^\[.*?\]\(((?:https?|hxxps?):\/\/[^\s()]+)\)$/i)?.[1];
+      return { line: index + 1, value: markdownUrl ?? value };
+    })
+    .filter(({ value }) => value.length > 0);
+}
+
+// The server decides what is really a URL; this only skips obvious non-URLs.
+function mayBeUrl(value: string): boolean {
+  return value.includes("/") && !/\s/.test(value);
+}
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -31,14 +49,15 @@ export function HomePage() {
   const [cleaningTags, setCleaningTags] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lines = input
-    .split(/\r\n?|\n/)
-    .map((text, index): IntakeLine => {
-      const value = text.trim();
-      const markdownUrl = value.match(/^\[.*?\]\(((?:https?|hxxps?):\/\/[^\s()]+)\)$/i)?.[1];
-      return { line: index + 1, value: markdownUrl ?? value };
-    })
-    .filter(({ value }) => value.length > 0);
+  const [pageTitles, setPageTitles] = useState<Record<string, PageTitle>>({});
+  const titleRequests = useRef(new Map<string, Promise<string>>());
+  // The title currently placed in the Tags field, so it can leave with its URL.
+  const placedTitle = useRef<{ value: string; tag: string } | null>(null);
+
+  const lines = parseLines(input);
+  const soleValue = lines.length === 1 ? lines[0].value : null;
+  const soleTitle = soleValue === null ? undefined : pageTitles[soleValue];
+  const urlValues = [...new Set(lines.map(({ value }) => value).filter((value) => value in pageTitles))];
   const firstResult = results[0];
   const preview = results.length === 1 && firstResult?.kind === "preview" ? firstResult.indicator : null;
   const savedById = new Map<number, string>();
@@ -52,6 +71,57 @@ export function HomePage() {
   useEffect(() => {
     void loadSidebarData();
   }, []);
+
+  // One URL: its title goes straight into the Tags field, where it can be edited.
+  // Several lines share that field, so there each title stays with its own URL.
+  useEffect(() => {
+    const placed = placedTitle.current;
+    if (placed && placed.value !== soleValue) {
+      placedTitle.current = null;
+      setTagInput((current) => {
+        const names = parseTagNames(current);
+        return names.includes(placed.tag) ? names.filter((name) => name !== placed.tag).join(", ") : current;
+      });
+    }
+    if (soleValue !== null && soleTitle?.status === "done" && soleTitle.tag && placedTitle.current === null) {
+      const tag = soleTitle.tag;
+      placedTitle.current = { value: soleValue, tag };
+      setTagInput((current) => {
+        const names = parseTagNames(current);
+        return names.includes(tag) ? current : [...names, tag].join(", ");
+      });
+    }
+  }, [soleValue, soleTitle?.status, soleTitle?.tag]);
+
+  function lookUpTitle(value: string): Promise<string> {
+    if (!mayBeUrl(value)) {
+      return Promise.resolve("");
+    }
+    const existing = titleRequests.current.get(value);
+    if (existing) {
+      return existing;
+    }
+
+    setPageTitles((current) => ({ ...current, [value]: { status: "loading", tag: "" } }));
+    const request = fetchPageTitleTag(value).then(
+      (tag) => {
+        setPageTitles((current) => ({ ...current, [value]: { status: "done", tag: tag ?? "" } }));
+        return tag ?? "";
+      },
+      (requestError: unknown) => {
+        const message = requestError instanceof Error ? requestError.message : "Could not read the page";
+        setPageTitles((current) => ({ ...current, [value]: { status: "failed", tag: "", message } }));
+        return "";
+      },
+    );
+    titleRequests.current.set(value, request);
+    return request;
+  }
+
+  function retryTitle(value: string) {
+    titleRequests.current.delete(value);
+    void lookUpTitle(value);
+  }
 
   async function loadSidebarData() {
     try {
@@ -73,20 +143,26 @@ export function HomePage() {
     setResults([]);
     const nextResults: IntakeResult[] = [];
     const intakeTags = parseTagNames(tagInput);
+    // Read before waiting: a title that arrives from here on is not in `tagInput`.
+    const titleInField = placedTitle.current?.value === soleValue;
+    const foundTitles = action === "save" ? await Promise.all(lines.map(({ value }) => lookUpTitle(value))) : [];
 
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       try {
         if (action === "preview") {
           const indicator = await parseValue(line.value);
           nextResults.push({ ...line, kind: "preview", indicator });
         } else {
+          // A title edited in the list wins over the one that was fetched.
+          const edited = pageTitles[line.value]?.status === "done" ? pageTitles[line.value].tag : foundTitles[index];
+          const titleTags = soleValue !== null && titleInField ? [] : parseTagNames(edited);
           const indicator = await createIndicator({
             raw_value: line.value,
             note: note.trim(),
             suspicious_score: 0,
             confidence_score: 0,
             priority_score: 0,
-            tags: intakeTags,
+            tags: [...new Set([...intakeTags, ...titleTags])],
             register_url_host: true,
           });
           nextResults.push({ ...line, kind: "saved", indicator });
@@ -142,8 +218,14 @@ export function HomePage() {
               onChange={(event) => {
                 setInput(event.target.value);
                 setResults([]);
+                // A pasted URL is complete; a typed one is only known to be on blur.
+                const inputType = (event.nativeEvent as InputEvent).inputType;
+                if (inputType === "insertFromPaste" || inputType === "insertFromDrop") {
+                  parseLines(event.target.value).forEach(({ value }) => void lookUpTitle(value));
+                }
               }}
               onBlur={(event) => {
+                lines.forEach(({ value }) => void lookUpTitle(value));
                 if (!event.currentTarget.form?.contains(event.relatedTarget)) {
                   void runIntake("preview");
                 }
@@ -175,8 +257,38 @@ export function HomePage() {
                 <p id="intake-tags-help" className="text-xs text-muted">
                   Use comma-separated tags. IPv4 or domain hosts are saved automatically with these tags.
                 </p>
+                {soleValue !== null && soleTitle && soleTitle.status !== "done" ? (
+                  <TitleStatus title={soleTitle} onRetry={() => retryTitle(soleValue)} />
+                ) : null}
               </div>
             </div>
+            {lines.length > 1 && urlValues.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="label">Tags from page titles</p>
+                <ul className="space-y-1.5">
+                  {urlValues.map((value) => (
+                    <li key={value} className="grid items-center gap-x-3 gap-y-1 sm:grid-cols-2">
+                      <span className="break-all font-mono text-xs text-muted">{value}</span>
+                      {pageTitles[value].status === "done" ? (
+                        <input
+                          aria-label={`Title tag for ${value}`}
+                          value={pageTitles[value].tag}
+                          disabled={loading}
+                          onChange={(event) => {
+                            const tag = event.target.value;
+                            setPageTitles((current) => ({ ...current, [value]: { status: "done", tag } }));
+                          }}
+                          className="field py-1 font-mono"
+                          placeholder="No title"
+                        />
+                      ) : (
+                        <TitleStatus title={pageTitles[value]} onRetry={() => retryTitle(value)} />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button type="submit" disabled={loading || lines.length === 0} className="btn btn-primary">
                 {lines.length > 1 ? "Save IOCs" : "Save and open"}
@@ -342,5 +454,18 @@ export function HomePage() {
         </button>
       </SectionCard>
     </div>
+  );
+}
+
+function TitleStatus({ title, onRetry }: { title: PageTitle; onRetry: () => void }) {
+  return title.status === "loading" ? (
+    <p role="status" className="text-xs text-muted">Getting the page title…</p>
+  ) : (
+    <p role="status" className="text-xs text-warn">
+      No title tag: {title.message}.{" "}
+      <button type="button" onClick={onRetry} className="text-accent hover:underline">
+        Retry
+      </button>
+    </p>
   );
 }

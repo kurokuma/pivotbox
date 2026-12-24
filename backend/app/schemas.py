@@ -30,6 +30,11 @@ class ParseRequest(BaseModel):
     value: str = Field(min_length=1, max_length=MAX_RAW_VALUE_LENGTH)
 
 
+class PageTitleResponse(BaseModel):
+    # The title as a tag name; null when the page has none.
+    tag: str | None
+
+
 class ExternalLink(BaseModel):
     label: str
     url: str
