@@ -1,0 +1,52 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  @apply bg-bg text-text font-sans;
+}
+
+a {
+  @apply text-inherit no-underline;
+}
+
+/* Inputs share one look across the app rather than repeating classes. */
+@layer components {
+  .field {
+    @apply w-full rounded-md border border-line bg-bg px-3 py-2 text-sm text-text
+      placeholder:text-subtle focus:border-accent focus:outline-none;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-md border border-transparent
+      bg-raised px-3 py-2 text-sm text-text transition-colors
+      hover:bg-line focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply bg-accent font-medium text-bg hover:bg-accentStrong;
+  }
+
+  /* The chosen option in a group; lighter than btn-primary, which is an action. */
+  .btn-active {
+    @apply bg-accent/20 text-accent hover:bg-accent/25;
+  }
+
+  /* Destructive actions stay quiet until they are aimed at. */
+  .btn-danger {
+    @apply bg-transparent text-muted hover:bg-danger/15 hover:text-danger;
+  }
+
+  .btn-quiet-danger {
+    @apply rounded px-2 py-1 text-xs text-subtle transition-colors hover:bg-danger/15 hover:text-danger
+      focus-visible:text-danger disabled:opacity-50;
+  }
+
+  .label {
+    @apply block text-xs font-medium text-muted;
+  }
+}
