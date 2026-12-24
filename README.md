@@ -1,40 +1,37 @@
 # PivotBox
 
-PivotBox is a lightweight self-hosted security investigation app for a single operator. Register indicators, record their sources, and explore connections between URLs, hosts, samples, and other IOCs.
+PivotBoxは、単一の調査担当者向けの軽量なセルフホスト型セキュリティ調査アプリです。IOC（侵害指標）とその参照元を記録し、URL、ホスト、検体などのつながりを可視化して調査できます。
 
-## Investigation workflow
+## 調査の流れ
 
-1. On **Home**, paste one IOC per line. Use **Preview** to check each entry, then enter an optional **Note / Source** and comma-separated tags. New IOCs in the batch receive the same note, and tags apply to all submitted IOCs.
-2. Save the batch. PivotBox registers each URL's IPv4 or domain host as a separate IOC and applies the intake tags to it. The source note belongs to the input IOC. Saving an IOC that already exists reuses its record and merges the submitted tags.
-3. Open a saved IOC. After a multi-IOC save, use **Previous IOC** and **Next IOC** to move through the batch.
-4. In **Connections**, use the research links, then enter a sample hash, domain, or other IOC with its own comma-separated tags and select **Link**. The linked IOC receives the source IOC's tags as well as the tags entered in the form. The saved connection and its tags appear on the current page, and focus returns to the IOC field for the next entry.
+1. **Home** にIOCを1行ずつ貼り付けます。**Preview** で各行の判定結果を確認し、必要に応じて **Note / Source** に参照元を、**Tags** にカンマ区切りのタグを入力します。一括登録で新しく作成されるIOCには同じNoteが保存され、タグは入力したすべてのIOCに適用されます。
+2. 保存すると、URLのホストがIPv4またはドメインの場合は、別のIOCとして自動登録され、入力したタグも付きます。Noteは入力したIOCに保存されます。登録済みのIOCを再度保存した場合は、既存レコードにタグを追加します。
+3. 保存したIOCを開きます。複数件を一括登録した場合は、詳細画面の **Previous IOC** と **Next IOC** で同じ登録分のIOC間を移動できます。
+4. **Connections** の外部調査リンクで調べ、見つかった検体ハッシュやドメインを、リンク先専用のカンマ区切りタグと一緒に入力して **Link** を押します。リンク先には元のIOCのタグと入力したタグの両方が付きます。登録結果とタグは同じ画面に表示され、フォーカスは次のIOCを入力できるよう入力欄に戻ります。
 
-## Architecture
+## アーキテクチャ
 
-PivotBox runs as a single process on a single origin. FastAPI serves the API under
-`/api` and serves the built React UI for every other path.
+PivotBoxは、1つのFastAPIプロセスでAPIとReactの画面を同じオリジンから配信します。APIは `/api` 配下にあり、画面のルートにはビルド済みのReactアプリを配信します。
 
-- `backend`: FastAPI + SQLAlchemy + SQLite, and the HTTP server for the whole app
-- `frontend`: React + TypeScript + Vite + Tailwind source, built into `backend/app/static`
-- `db`: SQLite file stored under `backend/data`
-- `runtime`: one local process on a VPS or workstation
-- `process manager`: PM2 (one app)
+- `backend` はFastAPI、SQLAlchemy、SQLiteで構成され、アプリ全体のHTTPサーバーを兼ねます。
+- `frontend` はReact、TypeScript、Vite、Tailwindで構成され、ビルド結果は `backend/app/static` に出力されます。
+- SQLiteファイルは `backend/data` に保存します。
+- VPSやワークステーションで1つのプロセスとして動作します。PM2で管理する場合も1アプリとして起動します。
 
-Because the UI and API share an origin, the app needs no CORS configuration and the
-UI needs no API base URL. Node is required only to build the frontend, not to run it.
+画面とAPIは同じオリジンを使うため、APIの呼び出しには相対パスを使い、CORS設定も省けます。Node.jsを使うのはフロントエンドのビルド時です。
 
-### Design choices
+### 実装の構成
 
-- Correlation and trend queries live in [`backend/app/services/analysis_service.py`](backend/app/services/analysis_service.py). Tag co-occurrence is a self-join on the tag link table. Shared-host clusters use the extracted host of URLs and the normalized value of domains.
-- Graph drawing is one component, [`frontend/src/components/NetworkCanvas.tsx`](frontend/src/components/NetworkCanvas.tsx), shared by the detail view and the tag network. Positions come from a deterministic force layout in [`frontend/src/lib/forceLayout.ts`](frontend/src/lib/forceLayout.ts), so a graph never reshuffles between renders.
-- Static UI delivery and the SPA fallback live in [`backend/app/main.py`](backend/app/main.py). API routes are matched first, unknown `/api/*` paths return JSON 404, and any other path returns `index.html` so client-side routes survive a reload.
-- IOC classification and external link generation live in [`classifier.py`](backend/app/services/classifier.py) and [`link_builder.py`](backend/app/services/link_builder.py).
-- `/api/parse` only parses and does not save. Saving happens through `POST /api/indicators`. This keeps parse-preview cheap and keeps future enrichment flows easier to extend.
-- Tags are trimmed, lowercased, deduplicated, and created on demand.
-- Duplicate indicators are deduplicated by normalized IOC value and type. Re-submitting the same IOC updates tags on the existing record instead of creating a new one.
-- IOC input is refanged before classification so common defanged variants such as `hxxp`, `[.]`, `[.`, `.]`, `\.`, broken bracket patterns, schemeless URL forms, and IPv4 with port are normalized before storage.
+- 相関分析ではタグ紐付けテーブルの自己結合で共起を集計します。共有ホストの集計には、URLから抽出したホストと、ドメインの正規化値を使います。 [analysis_service.py](backend/app/services/analysis_service.py)
+- 詳細画面とタグネットワークは同じグラフ描画コンポーネントを使います。ノードの配置は決定的な力学モデルで計算するため、同じグラフは再描画しても同じ初期配置になります。 [NetworkCanvas.tsx](frontend/src/components/NetworkCanvas.tsx) · [forceLayout.ts](frontend/src/lib/forceLayout.ts)
+- FastAPIはAPIルートを先に処理し、存在しない `/api/*` にはJSON形式の404を返します。画面のルートには `index.html` を返すため、ブラウザで再読み込みしても同じページを開けます。 [main.py](backend/app/main.py)
+- IOCの型判定と外部リンクの生成はそれぞれ独立した処理です。 [classifier.py](backend/app/services/classifier.py) · [link_builder.py](backend/app/services/link_builder.py)
+- プレビューは `POST /api/parse` で解析し、保存は `POST /api/indicators` で行います。
+- タグは前後の空白を除いて小文字に統一し、重複を除いたうえで必要に応じて作成します。
+- IOCは正規化した値と型の組み合わせで照合します。同じIOCを再登録すると、既存レコードにタグを追加します。
+- `hxxp`、`[.]`、`[.`、`.]`、`\.` などの無害化表記を判定前に戻します。スキームを省略したURLやポート付きIPv4にも対応します。
 
-## Directory layout
+## ディレクトリ構成
 
 ```text
 .
@@ -42,7 +39,7 @@ UI needs no API base URL. Node is required only to build the frontend, not to ru
 │   ├── app
 │   │   ├── routers
 │   │   ├── services
-│   │   ├── static          # frontend build output, generated, not committed
+│   │   ├── static          # フロントエンドのビルド成果物（Gitの除外対象）
 │   │   ├── config.py
 │   │   ├── database.py
 │   │   ├── main.py
@@ -51,7 +48,7 @@ UI needs no API base URL. Node is required only to build the frontend, not to ru
 │   ├── data
 │   ├── tests
 │   └── pyproject.toml
-├── frontend                # UI source only; produces backend/app/static
+├── frontend                # UIのソース。ビルド先は backend/app/static
 │   ├── src
 │   │   ├── components
 │   │   ├── lib
@@ -61,14 +58,14 @@ UI needs no API base URL. Node is required only to build the frontend, not to ru
 │   ├── package.json
 │   └── vite.config.ts
 ├── ecosystem.config.cjs
-├── .env                    # single env file shared by both sides
+├── .env                    # バックエンド・フロントエンド共通の環境設定
 └── .env.example
 ```
 
-## Features
+## 主な機能
 
-- Line-by-line preview and bulk intake on Home, including plain URLs and standalone Markdown URL links
-- Automatic detection for:
+- **Home** での行単位のプレビューと一括登録。URLの直接入力や、1行に1つのMarkdownリンクを貼り付ける形式に対応
+- 次のIOC型を自動判定
   - `ipv4`
   - `ipv6`
   - `domain`
@@ -80,23 +77,23 @@ UI needs no API base URL. Node is required only to build the frontend, not to ru
   - `x_account`
   - `package_candidate`
   - `unknown`
-- Refang support for common defanged IOC formats before classification
-- URL decomposition into host/path/query
-- Embedded IOC extraction from raw text, including URL host pivots
-- Schemeless URL detection for values such as `example[.]com/login` or `t[.]me/+invite`
-- Detail view with notes, tags, extracted attributes, external research links, and Connections for linking and tagging related IOCs
-- Network View with draggable nodes, single-click selection, and double-click navigation for saved indicators
-- `Add all` for unsaved extracted IOCs in the detail view
-- History with type, tag, and note filters, keyword search, and pagination
-- Follow relations up to 3 steps out from an indicator or a tag, optionally through shared tags
-- Tag Network view to visualize indicator-to-indicator connections within a selected tag
-- Analysis view with intake-by-type over time, tag momentum, tag co-occurrence (with lift), and shared-host clusters
-- Stats view with 7-, 30-, and 90-day ranges, type distribution, top tags, and total counts
-- Edit view for notes, tags, and scores
+- 判定前に一般的なIOCの無害化表記を元に戻す処理（refang）
+- URLからホスト、パス、クエリなどを抽出
+- 入力テキストに含まれるIOCの抽出。URLのホストから関連をたどることも可能
+- `example[.]com/login` や `t[.]me/+invite` のようなスキームなしのURLを判定
+- 詳細画面でNote、タグ、抽出属性、外部調査リンクを表示し、**Connections** から関連IOCとタグを登録
+- ネットワークグラフでノードのドラッグ、クリックでの選択、ダブルクリックでの登録済みIOCの表示
+- 詳細画面の **Add all** から未登録の抽出IOCをまとめて保存
+- **History** で型・タグ・Noteによる絞り込み、キーワード検索、ページ切り替え
+- IOCやタグを起点に最大3ステップ先まで関連を表示。共通タグを経由する設定にも対応
+- **Tag Network** で選択したタグを持つIOC同士のつながりを可視化
+- **Analysis** で型別の登録推移、タグの増減、タグ共起とリフト値、ホストを共有するIOC群を表示
+- **Stats** で7日・30日・90日の登録推移、型別件数、上位タグ、合計件数を表示
+- **Edit** でNote、タグ、スコアを編集
 
-## Run locally on Windows
+## Windowsでローカル起動
 
-Use Python 3.12 with `uv` and Node.js with npm. Run these commands from the project root in PowerShell.
+Python 3.12、`uv`、Node.js、npmを使用します。プロジェクトのルートディレクトリでPowerShellを開き、以下を実行してください。
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
@@ -112,11 +109,11 @@ uv sync --locked --no-install-project
 .\.venv-windows\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [PivotBox on localhost](http://localhost:8000/) or check [service health](http://localhost:8000/health). Run Uvicorn from `backend` so the default SQLite path resolves to `backend/data/pivotbox.db`.
+起動後はブラウザからアクセスできます。既定の設定でSQLiteファイルが `backend/data/pivotbox.db` になるよう、Uvicornは `backend` ディレクトリで起動してください。 [PivotBox](http://localhost:8000/) · [稼働確認](http://localhost:8000/health)
 
-## Deploy with PM2 on Linux
+## LinuxでPM2を使って起動
 
-The PM2 configuration expects the project at `/var/www/pivotbox` and serves the app on port 8000. Point the reverse proxy at `127.0.0.1:8000`.
+付属のPM2設定は、プロジェクトを `/var/www/pivotbox` に配置し、ポート8000で配信する構成です。リバースプロキシの転送先は `127.0.0.1:8000` に設定します。
 
 ```sh
 cd /var/www/pivotbox
@@ -127,28 +124,26 @@ pm2 start ecosystem.config.cjs
 pm2 save
 ```
 
-## Development
+## 開発
 
-Run the backend and the Vite dev server side by side to get hot reload. The dev server
-proxies `/api`, `/rss`, and `/health` to the backend, so the UI code stays identical to
-production.
+バックエンドとViteの開発サーバーを別々のターミナルで起動すると、ファイル変更時に自動再読み込みできます。Viteが `/api`、`/rss`、`/health` をバックエンドへ転送するため、本番と同じ相対パスを使えます。
 
 ```sh
-# From backend
+# backend ディレクトリで実行
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
-# From frontend in a separate terminal
+# 別のターミナルで frontend ディレクトリから実行
 npm run dev
 ```
 
-On Windows, set `UV_PROJECT_ENVIRONMENT` to `.venv-windows` as in the local setup.
+Windowsでは、ローカル起動時と同じように `UV_PROJECT_ENVIRONMENT` を `.venv-windows` に設定してください。
 
-## Environment variables
+## 環境変数
 
-- `DATABASE_URL`: SQLAlchemy database URL
-- `VITE_DEV_API_TARGET`: optional; backend origin the dev server proxies to (default `http://127.0.0.1:8000`)
+- `DATABASE_URL` はSQLAlchemyのデータベース接続URLです。
+- `VITE_DEV_API_TARGET` はVite開発サーバーの転送先です。省略時は `http://127.0.0.1:8000` になります。
 
-## API overview
+## API一覧
 
 - `POST /api/parse`
 - `GET /api/indicators`
@@ -171,46 +166,46 @@ On Windows, set `UV_PROJECT_ENVIRONMENT` to `.venv-windows` as in the local setu
 - `GET /rss`
 - `GET /health`
 
-## Development notes
+## 実装とAPIの補足
 
-- Startup creates the SQLite schema. A new database starts empty.
-- No API keys or external API dependencies are required for MVP.
-- The UI calls the API at the relative path `/api`, so there is no build-time API origin to configure and no CORS layer in the app.
-- `npm run build` writes into `backend/app/static`, which is generated and git-ignored. The backend returns 503 with a hint if that build is missing.
-- PM2 runs the one process with `uv run uvicorn`.
-- `GET /api/indicators` supports `limit` and `offset`; the frontend History view uses these for pagination.
-- `POST /api/indicators` accepts `register_url_host: true` to save a URL and its IPv4 or domain host in the same transaction. The Home form enables this option.
-- `POST /api/indicators/{id}/relations` accepts optional `tags` to add to the linked IOC alongside the source IOC's tags.
-- URL external links are generated from the extracted host. For URL indicators, VirusTotal links to the host as either an IP or domain view, and urlscan links to the extracted host.
-- `GET /api/tags/network` returns graph-ready `nodes` and `edges` for a selected tag. `depth` (0-3) also follows relations out of the tag.
-- `GET /api/indicators/{id}/network` returns the same shape around one indicator, with `depth` 1–3 steps out. Both endpoints accept `via_tags=true` to step across tags carried by 2–30 indicators. The response lists those tags in `bridge_tags` and sets `truncated` when the 400-node expansion limit prevents more nodes from being added. The graph retains all starting nodes.
-- A lone word such as `hello` is `unknown`. Package names need a scope, a separator (`left-pad`), or a prefix: `npm:`, `pypi:`, `gem:`, `cargo:`, `nuget:`.
-- `example.com:8080` is stored as the domain `example.com` with the port in `extracted`, like an IPv4 with a port. URL hosts are lowercased; paths keep their case.
-- Inputs such as `http://example.com:abc/path` and `http://example.com:65536/path` are classified as `unknown`.
-- `GET /api/stats` returns total counts, counts by type, top tags, and the last 7 days of additions.
-- `GET /api/analysis/correlation` returns tag pairs with a lift score and hosts shared by several indicators. Lift is `pair_count * total / (count_a * count_b)`: 1.0 means the tags are independent, higher means they travel together.
-- `GET /api/analysis/trends` returns per-day counts split by type, plus tag momentum comparing the last N days against the N before.
-- The UI has no external font or CDN dependency; it uses system fonts so it renders identically offline.
+- 起動時にSQLiteのスキーマを作成します。新しいデータベースは空の状態で始まります。
+- アプリの基本機能はローカルで動作し、APIキーの設定は不要です。
+- UIは相対パス `/api` でAPIを呼び出します。環境ごとのAPI接続先をビルド時に埋め込む必要はありません。
+- `npm run build` は `backend/app/static` に成果物を出力します。このディレクトリはGitの除外対象です。ビルド前に画面を開くと、バックエンドはビルド手順を含むHTTP 503を返します。
+- PM2は `uv run uvicorn` で1つのプロセスを管理します。
+- `GET /api/indicators` は `limit` と `offset` を受け付けます。**History** のページ切り替えで使用しています。
+- `POST /api/indicators` に `register_url_host: true` を指定すると、URLとそのIPv4・ドメインのホストを同じトランザクションで保存します。**Home** からの登録ではこのオプションが有効です。
+- `POST /api/indicators/{id}/relations` には任意で `tags` を指定できます。元のIOCから引き継ぐタグと合わせて、リンク先のIOCに追加します。
+- URLの外部リンクは抽出したホストをもとに生成します。VirusTotalは該当するIP・ドメインのページ、urlscanは対象ホストの検索先を開きます。
+- `GET /api/tags/network` は指定したタグのグラフ用 `nodes` と `edges` を返します。`depth` に0〜3を指定でき、タグの外側にある関連IOCまでたどれます。
+- `GET /api/indicators/{id}/network` は1件のIOCを起点に同じ形式のグラフを返します。`depth` は1〜3です。どちらのネットワークAPIも `via_tags=true` を指定すると、2〜30件のIOCで使われている共通タグを経由できます。経由したタグは `bridge_tags` に含まれます。展開時の400ノード上限で追加が打ち切られた場合は `truncated` が設定され、起点のノードはすべて保持されます。
+- `hello` のような単独の単語は `unknown` になります。パッケージ候補として判定するには、スコープ、`left-pad` のような区切り文字、または `npm:`、`pypi:`、`gem:`、`cargo:`、`nuget:` のいずれかの接頭辞を使います。
+- `example.com:8080` は正規化値 `example.com` のドメインとして保存し、ポート番号はポート付きIPv4と同様に `extracted` に記録します。URLはホスト部分を小文字に統一し、パスの大文字・小文字は保持します。
+- `http://example.com:abc/path` や `http://example.com:65536/path` は `unknown` として判定します。
+- `GET /api/stats` は合計件数、型別件数、上位タグ、直近7日間の登録件数を返します。
+- `GET /api/analysis/correlation` はリフト値付きのタグの組み合わせと、複数のIOCが共有するホストを返します。リフト値は `pair_count * total / (count_a * count_b)` で求めます。1.0が独立した場合の基準で、値が大きいほど2つのタグが一緒に付く傾向が強いことを表します。
+- `GET /api/analysis/trends` は型別の日次登録件数と、直近N日間をその前のN日間と比較したタグの増減を返します。
+- UIはシステムフォントを使用するため、オフラインでも同じ見た目で表示できます。
 
-## Future extension points
+## 今後の拡張案
 
-- Add enrichment adapters for Shodan, VirusTotal, urlscan, OpenSearch, or custom services under `backend/app/services/`.
-- Persist analyst-adjusted graph layouts or saved network views.
-- Add cases, attachments, screenshots, and analyst workspaces on top of the existing indicator model.
-- Add authentication later at the router layer without rewriting the current data model.
-- Add i18n and Japanese UI in the frontend without changing API contracts.
+- Shodan、VirusTotal、urlscan、OpenSearch、独自サービスから補足情報を取得するアダプターを `backend/app/services/` に追加する。
+- 調査担当者が調整したグラフのレイアウトやネットワークビューを保存する。
+- 既存のIOCモデルに、案件管理、添付ファイル、スクリーンショット、調査用ワークスペースを追加する。
+- 既存のデータモデルを使いつつ、ルーター層に認証を追加する。
+- 現行のAPIを使ってフロントエンドを多言語化し、日本語UIを追加する。
 
-## Verification
+## 動作確認
 
-- From `backend`, run `uv run python -m unittest discover -s tests -v` to check classification, intake, and graph expansion.
-- From `frontend`, run `npm run build` to type-check and build the UI.
-- Use [`/health`](http://localhost:8000/health) for a local server check and [`/docs`](http://localhost:8000/docs) for the live API schema.
+- `backend` で `uv run python -m unittest discover -s tests -v` を実行すると、IOCの型判定、登録、グラフの展開をテストできます。
+- `frontend` で `npm run build` を実行すると、型チェックとUIのビルドが行われます。
+- 起動中のサーバーの稼働状況とAPI仕様はブラウザで確認できます。 [`/health`](http://localhost:8000/health) · [`/docs`](http://localhost:8000/docs)
 
-## Not implemented in MVP
+## 現時点で未対応の機能
 
-- External API enrichment
-- Short URL expansion
-- DNS/Whois collection inside the app
-- Persisted graph layout storage
-- File upload or screenshot storage
-- Authentication
+- 外部APIからの補足情報の取得
+- 短縮URLの展開
+- アプリ内でのDNS・Whois情報の取得
+- グラフのレイアウトの永続化
+- ファイルのアップロードとスクリーンショットの保存
+- 認証
