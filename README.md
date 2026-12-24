@@ -42,7 +42,7 @@ PivotBoxは、1つのFastAPIプロセスでAPIとReactの画面を同じオリ�
 │   ├── app
 │   │   ├── routers
 │   │   ├── services
-│   │   ├── static          # フロントエンドのビルド成果物（Gitの除外対象）
+│   │   ├── static
 │   │   ├── config.py
 │   │   ├── database.py
 │   │   ├── main.py
@@ -51,7 +51,7 @@ PivotBoxは、1つのFastAPIプロセスでAPIとReactの画面を同じオリ�
 │   ├── data
 │   ├── tests
 │   └── pyproject.toml
-├── frontend                # UIのソース。ビルド先は backend/app/static
+├── frontend
 │   ├── src
 │   │   ├── components
 │   │   ├── lib
@@ -61,7 +61,7 @@ PivotBoxは、1つのFastAPIプロセスでAPIとReactの画面を同じオリ�
 │   ├── package.json
 │   └── vite.config.ts
 ├── ecosystem.config.cjs
-├── .env                    # バックエンド・フロントエンド共通の環境設定
+├── .env
 └── .env.example
 ```
 
