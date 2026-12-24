@@ -94,26 +94,6 @@ PivotBoxは、1つのFastAPIプロセスでAPIとReactの画面を同じオリ�
 - **Stats** で7日・30日・90日の登録推移、型別件数、上位タグ、合計件数を表示
 - **Edit** でNote、タグ、スコアを編集
 
-## Windowsでローカル起動
-
-Python 3.12、`uv`、Node.js、npmを使用します。プロジェクトのルートディレクトリでPowerShellを開き、以下を実行してください。
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-
-Push-Location frontend
-npm ci
-npm run build
-Pop-Location
-
-Set-Location backend
-$env:UV_PROJECT_ENVIRONMENT = '.venv-windows'
-uv sync --locked --no-install-project
-.\.venv-windows\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-起動後はブラウザからアクセスできます。既定の設定でSQLiteファイルが `backend/data/pivotbox.db` になるよう、Uvicornは `backend` ディレクトリで起動してください。 [PivotBox](http://localhost:8000/) · [稼働確認](http://localhost:8000/health)
-
 ## LinuxでPM2を使って起動
 
 付属のPM2設定は、プロジェクトを `/var/www/pivotbox` に配置し、ポート8000で配信する構成です。リバースプロキシの転送先は `127.0.0.1:8000` に設定します。
